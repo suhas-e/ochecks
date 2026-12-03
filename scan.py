@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""RSI(14) touch alerts: closed-bar RSI >= 70 or <= 30 (first bar to get there) -> Discord webhook.
+
+Usage: python scan.py 5m 4h daily weekly      (any subset)
+Env:   DISCORD_WEBHOOK_URL                    (if missing, alerts are only printed)
+Data:  Yahoo Finance via yfinance (unofficial, may lag). 4h bars are built from 1h bars.
+"""
+import os, sys, json
+from datetime import timedelta
+from zoneinfo import ZoneInfo
+import numpy as np
+import pandas as pd
+import yfinance as yf
+import requests
+
+SYMBOLS = ['SPY', 'QQQ', '^GSPC', '^NDX', 'ES=F', 'ZB=F', 'NQ=F',
+           'GOOGL', 'AMZN', 'MSFT', 'ABT', 'USO', 'NFLX', 'CRM']
+NAMES = {'^GSPC': 'SPX', '^NDX': 'NDX', 'ES=F': 'ES', 'ZB=F': 'ZB', 'NQ=F': 'NQ'}
+RSI_LEN, OB, OS = 14, 70.0, 30.0
+LOOKBACK = {'5m': 4, '4h': 2, 'daily': 2, 'weekly': 2}   # closed bars checked per run (catches late runs)
+CFG = {  # yfinance period / interval
+    '5m':     dict(period='5d',  interval='5m'),
+    '4h':     dict(period='3mo', interval='60m'),          # resampled to 4h below
+    'daily':  dict(period='1y',  interval='1d'),
+    'weekly': dict(period='5y',  interval='1wk'),
+}
+ET = ZoneInfo('America/New_York')
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATE = os.path.join(HERE, 'state.json')
+
+def display(s):
+    return NAMES.get(s, s)
+
+def is_closed(bar_start, tf, symbol, now):
+    """True if the bar that starts at bar_start has finished (5m / daily / weekly)."""
+    if tf == '5m':
+        return bar_start + timedelta(minutes=5) <= now
+    close_t = (17, 5) if symbol.endswith('=F') else (16, 5)   # ET close + 5 min grace
+    d = bar_start.tz_convert(ET).normalize() if bar_start.tzinfo else bar_start.tz_localize(ET).normalize()
+    if tf == 'weekly':
+        d = d + timedelta(days=4)                              # Friday
+    return now >= (d + timedelta(hours=close_t[0], minutes=close_t[1]))
+
+def make_4h(df, sym, now):
+    """Build CLOSED 4h bars from 1h bars. Index = bar start (UTC)."""
+    d = df[df.index + timedelta(hours=1) <= now]               # drop the forming 1h bar
+    if d.empty:
+        return d
+    n = d.index.tz_convert(ET).tz_localize(None)               # naive Eastern wall-clock time
+    if sym.endswith('=F'):                                     # futures: 18:00, 22:00, 02:00 ... 14:00 ET
+        start = (n - pd.Timedelta(hours=18)).floor('4h') + pd.Timedelta(hours=18)
+        end = start + pd.Timedelta(hours=4)
+        end = end.where(~(pd.Series(start.hour, index=n) == 14).values, start + pd.Timedelta(hours=3))  # 14:00-17:00
+    else:                                                      # stocks/ETFs/indices: 09:30-13:30, 13:30-16:00 ET
+        day = n.normalize()
+        first = (n.hour * 60 + n.minute) < (13 * 60 + 30)
+        start = day + pd.to_timedelta(np.where(first, 9.5, 13.5), unit='h')
+        end = day + pd.to_timedelta(np.where(first, 13.5, 16.0), unit='h')
+    g = d.assign(_s=start, _e=end).groupby('_s')
+    out = g.agg(Open=('Open', 'first'), High=('High', 'max'), Low=('Low', 'min'), Close=('Close', 'last'), _e=('_e', 'max'))
+    idx = out.index.tz_localize(ET, ambiguous='NaT', nonexistent='shift_forward')
+    ends = pd.DatetimeIndex(out['_e']).tz_localize(ET, ambiguous='NaT', nonexistent='shift_forward')
+    out = out.drop(columns='_e')
+    out.index = idx.tz_convert('UTC')
+    keep = (~pd.isna(idx)) & (~pd.isna(ends)) & (ends.tz_convert('UTC') <= now)
+    return out[keep]
+
+def rsi(close):
+    d = close.diff()
+    gain = d.clip(lower=0).ewm(com=RSI_LEN - 1, adjust=False).mean()
+    loss = (-d.clip(upper=0)).ewm(com=RSI_LEN - 1, adjust=False).mean()
+    return 100 - 100 / (1 + gain / loss.replace(0, np.nan))
+
+def send(text):
+    url = os.environ.get('DISCORD_WEBHOOK_URL')
+    print('[ALERT]', text.replace('\n', ' | '))
+    if not url:
+        return
+    try:
+        requests.post(url, json={'content': text}, timeout=15).raise_for_status()
+    except Exception as e:
+        print('[WARN] discord failed:', type(e).__name__)      # never print the URL: it is a secret
+
+def main():
+    tfs = [a for a in sys.argv[1:] if a in CFG] or ['5m']
+    try:
+        seen = set(json.load(open(STATE)))
+    except Exception:
+        seen = set()
+    now = pd.Timestamp.now(tz='UTC')
+    new = 0
+    for tf in tfs:
+        data = yf.download(SYMBOLS, group_by='ticker', auto_adjust=False, progress=False, threads=True, **CFG[tf])
+        for sym in SYMBOLS:
+            try:
+                df = data[sym].dropna(subset=['Close'])
+            except Exception:
+                print('[WARN] no data', sym, tf); continue
+            if df.empty:
+                print('[WARN] no data', sym, tf); continue
+            if df.index.tz is None:   # daily/weekly dates are exchange-local midnights; intraday naive stamps are UTC
+                df.index = df.index.tz_localize(ET if tf in ('daily', 'weekly') else 'UTC')
+            if tf == '4h':
+                df = make_4h(df, sym, now)
+            else:
+                while len(df) and not is_closed(df.index[-1], tf, sym, now):   # drop still-forming bar
+                    df = df.iloc[:-1]
+            if len(df) < RSI_LEN + 5:
+                print('[WARN] too few bars', sym, tf, len(df)); continue
+            r = rsi(df['Close'])
+            for i in range(max(1, len(df) - LOOKBACK[tf]), len(df)):
+                pr, cr = r.iloc[i - 1], r.iloc[i]
+                if pd.isna(pr) or pd.isna(cr):
+                    continue
+                for kind, hit in (('OB', cr >= OB and pr < OB), ('OS', cr <= OS and pr > OS)):
+                    if not hit:
+                        continue
+                    key = '%s|%s|%s|%s' % (sym, tf, kind, df.index[i])
+                    if key in seen:
+                        continue
+                    seen.add(key); new += 1
+                    t = df.index[i].tz_convert(ET).strftime('%a %b %d %H:%M ET')
+                    label = 'RSI >= 70 (overbought)' if kind == 'OB' else 'RSI <= 30 (oversold)'
+                    send('%s %s %s\n%s @ %.2f, RSI %.1f\nbar start %s' % (display(sym), tf, kind, label, df['Close'].iloc[i], cr, t))
+    json.dump(sorted(seen)[-3000:], open(STATE, 'w'))
+    print('done, %d new alert(s)' % new)
+
+if __name__ == '__main__':
+    main()
