@@ -17,9 +17,9 @@ SYMBOLS = ['SPY', 'QQQ', '^GSPC', '^NDX', 'ES=F', 'ZB=F', 'NQ=F',
            'GOOGL', 'AMZN', 'MSFT', 'ABT', 'USO', 'NFLX', 'CRM']
 NAMES = {'^GSPC': 'SPX', '^NDX': 'NDX', 'ES=F': 'ES', 'ZB=F': 'ZB', 'NQ=F': 'NQ'}
 RSI_LEN, OB, OS = 14, 70.0, 30.0
-LOOKBACK = {'5m': 4, '4h': 2, 'daily': 2, 'weekly': 2}   # closed bars checked per run (catches late runs)
+LOOKBACK = {'5m': 6, '4h': 3, 'daily': 3, 'weekly': 3}   # closed bars checked per run (catches late runs)
 CFG = {  # yfinance period / interval
-    '5m':     dict(period='5d',  interval='5m'),
+    '5m':     dict(period='5d',  interval='5m', prepost=True),   # include pre/after-hours, matches IB chart
     '4h':     dict(period='3mo', interval='60m'),          # resampled to 4h below
     'daily':  dict(period='1y',  interval='1d'),
     'weekly': dict(period='5y',  interval='1wk'),
