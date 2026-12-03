@@ -17,6 +17,9 @@ SYMBOLS = ['SPY', 'QQQ', 'IWM', '^GSPC', '^NDX', '^RUT', 'ES=F', 'ZB=F', 'NQ=F',
            'GOOGL', 'AMZN', 'MSFT', 'ABT', 'USO', 'NFLX', 'CRM']
 NAMES = {'^GSPC': 'SPX', '^NDX': 'NDX', '^RUT': 'RUT', 'ES=F': 'ES', 'ZB=F': 'ZB', 'NQ=F': 'NQ', 'RTY=F': 'RTY'}
 RSI_LEN, OB, OS = 14, 70.0, 30.0
+# Group 2: scanned on daily and weekly charts ONLY (no 5m / 4h). Everything else in SYMBOLS runs on all timeframes.
+SLOW_ONLY = {'GOOGL', 'AMZN', 'MSFT', 'ABT', 'NFLX', 'CRM', 'USO'}
+INTRADAY = ('5m', '4h')
 LOOKBACK = {'5m': 6, '4h': 3, 'daily': 3, 'weekly': 3}   # closed bars checked per run (catches late runs)
 CFG = {  # yfinance period / interval
     '5m':     dict(period='5d',  interval='5m', prepost=True),   # include pre/after-hours, matches IB chart
@@ -90,8 +93,9 @@ def main():
     now = pd.Timestamp.now(tz='UTC')
     new = 0
     for tf in tfs:
-        data = yf.download(SYMBOLS, group_by='ticker', auto_adjust=False, progress=False, threads=True, **CFG[tf])
-        for sym in SYMBOLS:
+        syms = [x for x in SYMBOLS if not (tf in INTRADAY and x in SLOW_ONLY)]
+        data = yf.download(syms, group_by='ticker', auto_adjust=False, progress=False, threads=True, **CFG[tf])
+        for sym in syms:
             try:
                 df = data[sym].dropna(subset=['Close'])
             except Exception:
@@ -127,3 +131,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
