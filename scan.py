@@ -13,9 +13,9 @@ import pandas as pd
 import yfinance as yf
 import requests
 
-SYMBOLS = ['SPY', 'QQQ', '^GSPC', '^NDX', 'ES=F', 'ZB=F', 'NQ=F',
+SYMBOLS = ['SPY', 'QQQ', 'IWM', '^GSPC', '^NDX', '^RUT', 'ES=F', 'ZB=F', 'NQ=F', 'RTY=F',
            'GOOGL', 'AMZN', 'MSFT', 'ABT', 'USO', 'NFLX', 'CRM']
-NAMES = {'^GSPC': 'SPX', '^NDX': 'NDX', 'ES=F': 'ES', 'ZB=F': 'ZB', 'NQ=F': 'NQ'}
+NAMES = {'^GSPC': 'SPX', '^NDX': 'NDX', '^RUT': 'RUT', 'ES=F': 'ES', 'ZB=F': 'ZB', 'NQ=F': 'NQ', 'RTY=F': 'RTY'}
 RSI_LEN, OB, OS = 14, 70.0, 30.0
 LOOKBACK = {'5m': 6, '4h': 3, 'daily': 3, 'weekly': 3}   # closed bars checked per run (catches late runs)
 CFG = {  # yfinance period / interval
