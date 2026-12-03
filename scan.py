@@ -16,9 +16,12 @@ import requests
 SYMBOLS = ['SPY', 'QQQ', 'IWM', '^GSPC', '^NDX', '^RUT', 'ES=F', 'ZB=F', 'NQ=F', 'RTY=F',
            'GOOGL', 'AMZN', 'MSFT', 'ABT', 'USO', 'NFLX', 'CRM']
 NAMES = {'^GSPC': 'SPX', '^NDX': 'NDX', '^RUT': 'RUT', 'ES=F': 'ES', 'ZB=F': 'ZB', 'NQ=F': 'NQ', 'RTY=F': 'RTY'}
+# Extra symbols (from rsi_regime_cycle_scanner.py) scanned on daily + weekly charts only.
+EXTRA_SLOW = ['AAPL', 'ABBV', 'ACN', 'ADBE', 'ADI', 'ADP', 'AMD', 'AMGN', 'AON', 'APD', 'AVGO', 'AXP', 'BA', 'BAC', 'BDX', 'BKNG', 'BLK', 'BMY', 'BRK-B', 'BSX', 'C', 'CAT', 'CB', 'CDNS', 'CME', 'COST', 'CSCO', 'CSX', 'CVX', 'DE', 'DHR', 'DUK', 'ELV', 'EOG', 'EQIX', 'ETN', 'FI', 'GE', 'GILD', 'GOOG', 'GS', 'HD', 'HON', 'HUM', 'IBM', 'INTU', 'ISRG', 'ITW', 'JNJ', 'JPM', 'KLAC', 'KO', 'LIN', 'LLY', 'LMT', 'LOW', 'MA', 'MCD', 'MDLZ', 'MDT', 'META', 'MMC', 'MRK', 'MS', 'MU', 'NEE', 'NOC', 'NOW', 'NVDA', 'ORCL', 'PANW', 'PEP', 'PG', 'PGR', 'PLD', 'PM', 'QCOM', 'REGN', 'RTX', 'SBUX', 'SCHW', 'SLB', 'SNPS', 'SO', 'SPGI', 'SYK', 'T', 'TJX', 'TMO', 'TSLA', 'TXN', 'UNH', 'UNP', 'V', 'VRTX', 'WFC', 'WM', 'WMT', 'XOM', 'ZTS']
+SYMBOLS = SYMBOLS + [x for x in EXTRA_SLOW if x not in SYMBOLS]
 RSI_LEN, OB, OS = 14, 70.0, 30.0
 # Group 2: scanned on daily and weekly charts ONLY (no 5m / 4h). Everything else in SYMBOLS runs on all timeframes.
-SLOW_ONLY = {'GOOGL', 'AMZN', 'MSFT', 'ABT', 'NFLX', 'CRM', 'USO'}
+SLOW_ONLY = {'GOOGL', 'AMZN', 'MSFT', 'ABT', 'NFLX', 'CRM', 'USO'} | set(EXTRA_SLOW)
 INTRADAY = ('5m', '4h')
 LOOKBACK = {'5m': 6, '4h': 3, 'daily': 3, 'weekly': 3}   # closed bars checked per run (catches late runs)
 CFG = {  # yfinance period / interval
@@ -131,3 +134,5 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
