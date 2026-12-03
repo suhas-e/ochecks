@@ -2,8 +2,8 @@ name: RSI touch alerts
 on:
   schedule:
     - cron: '*/5 * * * 0-5'       # 5m chart, every 5 min Sun-Fri UTC (futures trade ~24/5; stocks just have no new bars off-hours)
-    - cron: '5,35 * * * 1-5'      # 4h chart: bars close on :00/:30 boundaries, check twice an hour
-    - cron: '30 22 * * 1-5'       # daily + weekly, after the close
+    - cron: '8,38 * * * 1-5'      # 4h chart: bars close on :00/:30 boundaries, check twice an hour
+    - cron: '58 22 * * 1-5'       # daily + weekly, after the close
   workflow_dispatch:
     inputs:
       timeframes:
@@ -28,8 +28,8 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
           INPUT_TFS: ${{ github.event.inputs.timeframes }}
         run: |
-          if [ "$SCHEDULE" = "30 22 * * 1-5" ]; then TFS="daily weekly"
-          elif [ "$SCHEDULE" = "5,35 * * * 1-5" ]; then TFS="4h"
+          if [ "$SCHEDULE" = "58 22 * * 1-5" ]; then TFS="daily weekly"
+          elif [ "$SCHEDULE" = "8,38 * * * 1-5" ]; then TFS="4h"
           elif [ -n "$SCHEDULE" ]; then TFS="5m"
           else TFS="${INPUT_TFS:-5m 4h daily weekly}"; fi
           python scan.py $TFS
