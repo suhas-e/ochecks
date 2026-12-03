@@ -1,0 +1,41 @@
+name: RSI touch alerts
+on:
+  schedule:
+    - cron: '*/5 13-21 * * 1-5'   # 5m chart, US market hours (UTC, covers DST)
+    - cron: '5,35 * * * 1-5'      # 4h chart: bars close on :00/:30 boundaries, check twice an hour
+    - cron: '30 22 * * 1-5'       # daily + weekly, after the close
+  workflow_dispatch:
+    inputs:
+      timeframes:
+        description: 'e.g. 5m 4h daily weekly'
+        default: '5m 4h daily weekly'
+permissions:
+  contents: write
+concurrency:
+  group: rsi-scan
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Scan
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_TFS: ${{ github.event.inputs.timeframes }}
+        run: |
+          if [ "$SCHEDULE" = "30 22 * * 1-5" ]; then TFS="daily weekly"
+          elif [ "$SCHEDULE" = "5,35 * * * 1-5" ]; then TFS="4h"
+          elif [ -n "$SCHEDULE" ]; then TFS="5m"
+          else TFS="${INPUT_TFS:-5m 4h daily weekly}"; fi
+          python scan.py $TFS
+      - name: Save state
+        run: |
+          git config user.name "rsi-bot"; git config user.email "rsi-bot@users.noreply.github.com"
+          git add state.json
+          git diff --cached --quiet || (git commit -m "update state" && git push)
+  
