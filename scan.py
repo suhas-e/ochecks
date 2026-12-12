@@ -24,11 +24,13 @@ RSI_LEN, OB, OS = 14, 70.0, 30.0
 SLOW_ONLY = {'GOOGL', 'AMZN', 'MSFT', 'ABT', 'NFLX', 'CRM', 'USO'} | set(EXTRA_SLOW)
 INTRADAY = ('5m', '4h')
 LOOKBACK = {'5m': 6, '4h': 3, 'daily': 3, 'weekly': 3}   # closed bars checked per run (catches late runs)
+EMA_LEN = 200
+# Periods are long enough to warm up a 200 EMA on every timeframe (yfinance caps: 5m = 60d, 60m = 730d).
 CFG = {  # yfinance period / interval
-    '5m':     dict(period='5d',  interval='5m', prepost=True),   # include pre/after-hours, matches IB chart
-    '4h':     dict(period='3mo', interval='60m'),          # resampled to 4h below
-    'daily':  dict(period='1y',  interval='1d'),
-    'weekly': dict(period='5y',  interval='1wk'),
+    '5m':     dict(period='60d', interval='5m', prepost=True),   # include pre/after-hours, matches IB chart
+    '4h':     dict(period='1y',  interval='60m'),          # resampled to 4h below
+    'daily':  dict(period='2y',  interval='1d'),
+    'weekly': dict(period='10y', interval='1wk'),
 }
 ET = ZoneInfo('America/New_York')
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -129,9 +131,30 @@ def main():
                     t = df.index[i].tz_convert(ET).strftime('%a %b %d %H:%M ET')
                     label = 'RSI >= 70 (overbought)' if kind == 'OB' else 'RSI <= 30 (oversold)'
                     send('%s %s %s\n%s @ %.2f, RSI %.1f\nbar start %s' % (display(sym), tf, kind, label, df['Close'].iloc[i], cr, t))
+            # 200 EMA side-change alert: first bar whose open AND close are both on the new side.
+            # AL = both above the EMA, AS = both below. Straddling bars (the cross itself) are ignored.
+            if len(df) > EMA_LEN + 1:
+                ema = df['Close'].ewm(span=EMA_LEN, adjust=False).mean()
+                side = np.where((df['Open'] > ema) & (df['Close'] > ema), 1,
+                                np.where((df['Open'] < ema) & (df['Close'] < ema), -1, 0))
+                side[:EMA_LEN] = 0                                   # EMA warm-up: don't trust early bars
+                last_side = 0                                        # most recent full-bar side before bar i
+                for i in range(len(df)):
+                    s = side[i]
+                    if s == 0:
+                        continue
+                    if last_side != 0 and s != last_side and i >= len(df) - LOOKBACK[tf]:
+                        word = 'AL' if s == 1 else 'AS'
+                        key = '%s|%s|EMA|%s|%s' % (sym, tf, word, df.index[i])
+                        if key not in seen:
+                            seen.add(key); new += 1
+                            t = df.index[i].tz_convert(ET).strftime('%a %b %d %H:%M ET')
+                            send('%s %s %s @ %.2f\n%s' % (word, display(sym), tf, df['Close'].iloc[i], t))
+                    last_side = s
     json.dump(sorted(seen)[-3000:], open(STATE, 'w'))
     print('done, %d new alert(s)' % new)
 
 if __name__ == '__main__':
     main()
+
 
