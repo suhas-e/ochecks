@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """RSI(14) touch alerts: closed-bar RSI >= 70 or <= 30 (first bar to get there) -> Discord webhook.
 
-Usage: python scan.py 5m 4h daily weekly      (any subset)
+Also: 200 EMA side-change alert (AL = above, AS = below): first bar whose open AND close are both on the new side.
+      1h runs the EMA alert only (no RSI).
+Usage: python scan.py 5m 1h 4h daily weekly   (any subset)
 Env:   DISCORD_WEBHOOK_URL                    (if missing, alerts are only printed)
 Data:  Yahoo Finance via yfinance (unofficial, may lag). 4h bars are built from 1h bars.
 """
@@ -22,12 +24,14 @@ SYMBOLS = SYMBOLS + [x for x in EXTRA_SLOW if x not in SYMBOLS]
 RSI_LEN, OB, OS = 14, 70.0, 30.0
 # Group 2: scanned on daily and weekly charts ONLY (no 5m / 4h). Everything else in SYMBOLS runs on all timeframes.
 SLOW_ONLY = {'GOOGL', 'AMZN', 'MSFT', 'ABT', 'NFLX', 'CRM', 'USO'} | set(EXTRA_SLOW)
-INTRADAY = ('5m', '4h')
-LOOKBACK = {'5m': 6, '4h': 3, 'daily': 3, 'weekly': 3}   # closed bars checked per run (catches late runs)
+INTRADAY = ('5m', '1h', '4h')
+EMA_ONLY = ('1h',)        # timeframes that run the 200 EMA alert only (no RSI touch alert)
+LOOKBACK = {'5m': 6, '1h': 4, '4h': 3, 'daily': 3, 'weekly': 3}   # closed bars checked per run (catches late runs)
 EMA_LEN = 200
 # Periods are long enough to warm up a 200 EMA on every timeframe (yfinance caps: 5m = 60d, 60m = 730d).
 CFG = {  # yfinance period / interval
     '5m':     dict(period='60d', interval='5m', prepost=True),   # include pre/after-hours, matches IB chart
+    '1h':     dict(period='1y',  interval='60m'),          # EMA alert only
     '4h':     dict(period='1y',  interval='60m'),          # resampled to 4h below
     'daily':  dict(period='2y',  interval='1d'),
     'weekly': dict(period='10y', interval='1wk'),
@@ -36,6 +40,13 @@ ET = ZoneInfo('America/New_York')
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, 'state.json')
 
+def key_time(k):
+    """Bar timestamp at the end of a state key ('SYM|tf|...|<timestamp>'), used to prune oldest first."""
+    try:
+        return pd.Timestamp(k.rsplit('|', 1)[1]).tz_convert('UTC')
+    except Exception:
+        return pd.Timestamp.min.tz_localize('UTC')   # unparseable keys count as oldest
+
 def display(s):
     return NAMES.get(s, s)
 
@@ -43,6 +54,12 @@ def is_closed(bar_start, tf, symbol, now):
     """True if the bar that starts at bar_start has finished (5m / daily / weekly)."""
     if tf == '5m':
         return bar_start + timedelta(minutes=5) <= now
+    if tf == '1h':
+        end = bar_start + timedelta(hours=1)
+        if not symbol.endswith('=F'):                          # stocks/ETFs/indices: last 1h bar (15:30) ends at the 16:00 ET close
+            s = bar_start.tz_convert(ET)
+            end = min(end, s.replace(hour=16, minute=0, second=0, microsecond=0).tz_convert('UTC'))
+        return end <= now
     close_t = (17, 5) if symbol.endswith('=F') else (16, 5)   # ET close + 5 min grace
     d = bar_start.tz_convert(ET).normalize() if bar_start.tzinfo else bar_start.tz_localize(ET).normalize()
     if tf == 'weekly':
@@ -117,7 +134,7 @@ def main():
             if len(df) < RSI_LEN + 5:
                 print('[WARN] too few bars', sym, tf, len(df)); continue
             r = rsi(df['Close'])
-            for i in range(max(1, len(df) - LOOKBACK[tf]), len(df)):
+            for i in (range(max(1, len(df) - LOOKBACK[tf]), len(df)) if tf not in EMA_ONLY else ()):
                 pr, cr = r.iloc[i - 1], r.iloc[i]
                 if pd.isna(pr) or pd.isna(cr):
                     continue
@@ -151,9 +168,10 @@ def main():
                             t = df.index[i].tz_convert(ET).strftime('%a %b %d %H:%M ET')
                             send('%s %s %s @ %.2f\n%s' % (word, display(sym), tf, df['Close'].iloc[i], t))
                     last_side = s
-    json.dump(sorted(seen)[-3000:], open(STATE, 'w'))
+    json.dump(sorted(seen, key=key_time)[-3000:], open(STATE, 'w'))   # keep the 3000 NEWEST keys, not the last alphabetically
     print('done, %d new alert(s)' % new)
 
 if __name__ == '__main__':
     main()
+
 
